@@ -67,6 +67,18 @@ The script fetches the dependencies and produces `snow.exe` without a console wi
 go build -ldflags="-s -w -H windowsgui" -o snow.exe .
 ```
 
+### Build on macOS or Linux
+
+The application uses Windows APIs and runs on Windows only. On macOS or Linux, you can cross-compile a 64-bit Windows executable with Go 1.27.4 or newer:
+
+```sh
+git clone https://github.com/mb-mal/go-snow.git
+cd go-snow
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w -H windowsgui" -o snow.exe .
+```
+
+Copy the resulting `snow.exe` to a Windows 10 or 11 PC to run it. A native macOS or Linux version requires a port of the Windows-specific integration.
+
 ## Usage
 
 Run `snow.exe`. A snowflake icon appears in the system tray, and the snow does not block clicks.
