@@ -1,6 +1,7 @@
 package main
 
-// Настройки в %APPDATA%\Snow\settings.json и автозапуск через реестр.
+// Настройки: %APPDATA%\Snow\settings.json на Windows,
+// ~/Library/Application Support/Snow на macOS, ~/.config/Snow на Linux.
 
 import (
 	"encoding/json"
@@ -8,8 +9,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -31,7 +30,7 @@ type Settings struct {
 var cfg atomic.Pointer[Settings]
 
 func cfgPath() string {
-	d, err := os.UserConfigDir() // %APPDATA%
+	d, err := os.UserConfigDir()
 	if err != nil {
 		d = "."
 	}
@@ -73,32 +72,5 @@ func watchSettings() {
 			loadSettings()
 			syncMenu()
 		}
-	}
-}
-
-const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
-
-func autostartEnabled() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false
-	}
-	defer k.Close()
-	_, _, err = k.GetStringValue("Snow")
-	return err == nil
-}
-
-func setAutostart(on bool) {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
-	if err != nil {
-		return
-	}
-	defer k.Close()
-	if on {
-		if exe, err := os.Executable(); err == nil {
-			k.SetStringValue("Snow", `"`+exe+`"`)
-		}
-	} else {
-		k.DeleteValue("Snow")
 	}
 }

@@ -1,13 +1,22 @@
+//go:build windows
+
 package main
 
-// WinAPI: окна, мониторы, курсор, простой/нагрузка, полноэкранный режим,
-// управление нашим окном, «Об авторе».
+// Windows: WinAPI, реестр, ShellExecute.
 
 import (
 	"os"
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"fyne.io/systray"
+	"golang.org/x/sys/windows/registry"
+)
+
+const (
+	nativeLogical = false // координаты WinAPI в физических пикселях
+	multiMonitor  = true
 )
 
 var (
@@ -40,13 +49,6 @@ var (
 	pQueryUNS          = shell32.NewProc("SHQueryUserNotificationState")
 )
 
-type rect struct{ L, T, R, B int32 }
-type sysWin struct {
-	h    uintptr
-	r    rect
-	tray bool // панель задач
-}
-
 func className(h uintptr) string {
 	var buf [64]uint16
 	pGetClassName.Call(h, uintptr(unsafe.Pointer(&buf[0])), 64)
@@ -60,7 +62,7 @@ func frameRect(h uintptr) (rect, bool) {
 	return r, res == 0
 }
 
-// ---------- список окон ----------
+// ---------- окна ----------
 
 var (
 	myPID   = uint32(os.Getpid())
@@ -103,10 +105,13 @@ var (
 	})
 )
 
-func enumWindows() {
+func enumWindows() []sysWin {
 	scanned = scanned[:0]
 	pEnumWindows.Call(enumCB, 0)
+	return scanned
 }
+
+func overlayFound() bool { return myHWND != 0 }
 
 // ---------- мониторы ----------
 
@@ -124,18 +129,6 @@ func monitors() []rect {
 	return monRects
 }
 
-func sameRects(a, b []rect) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // ---------- система ----------
 
 func cursorPos() (int32, int32) {
@@ -149,7 +142,6 @@ func foreground() uintptr {
 	return h
 }
 
-// Сколько секунд не трогали мышь и клавиатуру.
 func idleSeconds() float32 {
 	li := struct{ Size, Time uint32 }{8, 0}
 	pGetLastInput.Call(uintptr(unsafe.Pointer(&li)))
@@ -159,7 +151,6 @@ func idleSeconds() float32 {
 
 var prevIdle, prevTotal uint64
 
-// Загрузка процессора 0..1 с прошлого вызова.
 func cpuLoad() float32 {
 	var idle, kern, user uint64
 	pGetSystemTimes.Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kern)), uintptr(unsafe.Pointer(&user)))
@@ -172,7 +163,6 @@ func cpuLoad() float32 {
 	return min(max(1-float32(di)/float32(dt), 0), 1)
 }
 
-// Идёт ли игра, видео на весь экран или презентация.
 func fullscreenBusy() bool {
 	var st int32
 	if r, _, _ := pQueryUNS.Call(uintptr(unsafe.Pointer(&st))); r == 0 && (st == 2 || st == 3 || st == 4) {
@@ -197,12 +187,11 @@ func fullscreenBusy() bool {
 		Flags     uint32
 	}{Size: 40}
 	pGetMonitorInfo.Call(m, uintptr(unsafe.Pointer(&mi)))
-	return r.L <= mi.Mon.L && r.T <= mi.Mon.T && r.R >= mi.Mon.R && r.B >= mi.Mon.B
+	return covers(r, mi.Mon)
 }
 
-// ---------- управление нашим окном ----------
-// Выполняется в отдельном потоке: из игрового потока Ebitengine это
-// может привести к взаимоблокировке.
+// ---------- наше окно ----------
+// Отдельный поток: из игрового потока Ebitengine возможна взаимоблокировка.
 
 var winCh = make(chan func(), 32)
 
@@ -222,33 +211,67 @@ func winDo(f func()) {
 	}
 }
 
-// Убирает окно с панели задач и из Alt+Tab (остаётся только значок в трее).
-func hideFromTaskbar(h uintptr) {
-	const (
-		toolWindow = 0x00000080
-		appWindow  = 0x00040000
-		noActivate = 0x08000000
-	)
-	idx := -20 // GWL_EXSTYLE
-	st, _, _ := pGetLongPtr.Call(h, uintptr(idx))
-	st = st&^appWindow | toolWindow | noActivate
-	pShowWindow.Call(h, 0) // SW_HIDE
-	pSetLongPtr.Call(h, uintptr(idx), st)
-	pShowWindow.Call(h, 4) // SW_SHOWNOACTIVATE
+func setupOverlay(r rect, first, ok bool) {
+	h := myHWND
+	r.B-- // на 1px меньше экрана, чтобы Windows не считал окно полноэкранной игрой
+	winDo(func() {
+		if first {
+			const (
+				toolWindow = 0x00000080
+				appWindow  = 0x00040000
+				noActivate = 0x08000000
+			)
+			idx := -20 // GWL_EXSTYLE
+			st, _, _ := pGetLongPtr.Call(h, uintptr(idx))
+			st = st&^appWindow | toolWindow | noActivate
+			pShowWindow.Call(h, 0) // SW_HIDE
+			pSetLongPtr.Call(h, uintptr(idx), st)
+			pShowWindow.Call(h, 4) // SW_SHOWNOACTIVATE
+		}
+		if ok {
+			topmost := -1 // HWND_TOPMOST
+			pSetWindowPos.Call(h, uintptr(topmost), uintptr(r.L), uintptr(r.T),
+				uintptr(r.R-r.L), uintptr(r.B-r.T), 0x10) // SWP_NOACTIVATE
+		}
+	})
 }
 
-func showWin(h uintptr, on bool) {
+func showOverlay(on bool) {
+	h := myHWND
+	cmd := uintptr(0) // SW_HIDE
 	if on {
-		pShowWindow.Call(h, 4) // SW_SHOWNOACTIVATE
-	} else {
-		pShowWindow.Call(h, 0) // SW_HIDE
+		cmd = 4 // SW_SHOWNOACTIVATE
 	}
+	winDo(func() { pShowWindow.Call(h, cmd) })
 }
 
-func placeWin(h uintptr, r rect) {
-	topmost := -1 // HWND_TOPMOST
-	pSetWindowPos.Call(h, uintptr(topmost), uintptr(r.L), uintptr(r.T),
-		uintptr(r.R-r.L), uintptr(r.B-r.T), 0x10) // SWP_NOACTIVATE
+// ---------- автозапуск ----------
+
+const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+
+func autostartEnabled() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	_, _, err = k.GetStringValue("Snow")
+	return err == nil
+}
+
+func setAutostart(on bool) {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	if on {
+		if exe, err := os.Executable(); err == nil {
+			k.SetStringValue("Snow", `"`+exe+`"`)
+		}
+	} else {
+		k.DeleteValue("Snow")
+	}
 }
 
 // ---------- оболочка ----------
@@ -258,17 +281,25 @@ func utf16(s string) uintptr {
 	return uintptr(unsafe.Pointer(p))
 }
 
-func openInNotepad(path string) {
+func openInEditor(path string) {
 	pShellExecute.Call(0, utf16("open"), utf16("notepad.exe"), utf16(`"`+path+`"`), 0, 1)
 }
 
 func showAbout() {
-	const text = "Snow — снегопад на рабочем столе\n\n" +
-		"Автор: Михаил Малышев\n" +
-		"Telegram: @tsingular\n\n" +
-		"Открыть канал в Telegram?"
 	// MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST
-	if r, _, _ := pMessageBox.Call(0, utf16(text), utf16("Об авторе"), 0x4|0x40|0x40000); r == 6 { // IDYES
-		pShellExecute.Call(0, utf16("open"), utf16("https://t.me/tsingular"), 0, 0, 1)
+	r, _, _ := pMessageBox.Call(0, utf16(aboutText+"\n\nОткрыть канал в Telegram?"), utf16("Об авторе"), 0x4|0x40|0x40000)
+	if r == 6 { // IDYES
+		pShellExecute.Call(0, utf16("open"), utf16(channelURL), 0, 0, 1)
 	}
 }
+
+// ---------- трей ----------
+
+func platformTray(onReady func()) {
+	go func() {
+		runtime.LockOSThread() // у трея свой поток с очередью сообщений
+		systray.Run(onReady, func() {})
+	}()
+}
+
+func platformFirstUpdate() {}

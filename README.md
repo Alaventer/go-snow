@@ -1,8 +1,8 @@
 # ❄ Snow
 
-Snowfall for your Windows desktop. Snow piles up on the edges of your windows and taskbar, icicles grow, your idle mouse cursor freezes over, and you can knock it all down with the mouse.
+Snowfall for your desktop on **Windows, macOS and Linux**. Snow piles up on the edges of your windows and taskbar, icicles grow, your idle mouse cursor freezes over, and you can knock it all down with the mouse.
 
-It is a single small Go binary with no installer. It runs from the system tray, renders on the GPU and hides itself when you are in a game or presentation.
+It is a single small Go binary with no installer. It runs from the system tray (the menu bar on macOS), renders on the GPU and pauses itself when you are in a game or presentation.
 
 > Author: **Mikhail Malyshev** · Telegram [@tsingular](https://t.me/tsingular)
 
@@ -40,20 +40,27 @@ It is a single small Go binary with no installer. It runs from the system tray, 
 - **Weather mode.** Mirrors the real snowfall and wind in your city via [Open-Meteo](https://open-meteo.com) (free, no API key).
 - **CPU load.** The busier your PC, the heavier the snowfall.
 - **Auto-pause.** Pauses during fullscreen games, videos and presentations. The window is hidden while paused, so it uses almost no GPU.
-- **Multi-monitor.** Snow falls on all screens, each with its own ground.
+- **Multi-monitor.** Snow falls on all screens, each with its own ground (Windows and Linux).
 - **Sound (optional).** Snow crunch, ice tinkle and firework booms, synthesized at runtime with no audio files.
 - **New Year fireworks.** On January 1st at 00:00 the sky lights up for three minutes, half of the bursts shaped like snowflakes. You can also launch them any time from the tray.
 
 ---
 
-## Requirements
+## Platforms
 
-- Windows 10 or 11 (64-bit)
-- [Go](https://go.dev/dl) 1.27.4 or newer, only for building
+| | Windows 10/11 | macOS 12+ | Linux |
+|---|---|---|---|
+| Snow on windows | ✅ | ✅ | ✅ X11 (Wayland: XWayland windows only) |
+| Tray / menu bar | ✅ | ✅ | ✅ needs StatusNotifierItem support |
+| All monitors | ✅ | primary screen | ✅ |
+| Auto-pause | games, video, presentations | fullscreen apps | fullscreen windows |
+| Autostart | registry (`Run` key) | LaunchAgent | `~/.config/autostart` |
 
 ## Build
 
-Clone the repository and run `build.bat`:
+You need [Go](https://go.dev/dl) 1.27.4 or newer.
+
+### Windows
 
 ```bat
 git clone https://github.com/mb-mal/go-snow.git
@@ -61,27 +68,51 @@ cd go-snow
 build.bat
 ```
 
-The script fetches the dependencies and produces `snow.exe` without a console window. To build manually:
+The script produces `snow.exe` without a console window. No C compiler is needed.
 
-```bat
-go build -ldflags="-s -w -H windowsgui" -o snow.exe .
-```
+### macOS
 
-### Build on macOS or Linux
-
-The application uses Windows APIs and runs on Windows only. On macOS or Linux, you can cross-compile a 64-bit Windows executable with Go 1.27.4 or newer:
+Install the Xcode Command Line Tools first (`xcode-select --install`), then:
 
 ```sh
 git clone https://github.com/mb-mal/go-snow.git
 cd go-snow
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w -H windowsgui" -o snow.exe .
+./build.sh
+open Snow.app
 ```
 
-Copy the resulting `snow.exe` to a Windows 10 or 11 PC to run it. A native macOS or Linux version requires a port of the Windows-specific integration.
+The script builds `Snow.app`, which runs without a Dock icon and is ad-hoc signed for local use.
+
+### Linux
+
+Install the libraries Ebitengine needs. On Debian or Ubuntu:
+
+```sh
+sudo apt install gcc pkg-config libgl1-mesa-dev libxcursor-dev libxi-dev \
+  libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev
+```
+
+Then build and run:
+
+```sh
+git clone https://github.com/mb-mal/go-snow.git
+cd go-snow
+./build.sh
+./snow
+```
+
+A compositing window manager is required for the transparent overlay; most modern desktops have one. The About dialog uses `zenity` or `kdialog` if available.
+
+### Manual build
+
+```sh
+go build -ldflags="-s -w" -o snow .                        # macOS, Linux
+go build -ldflags="-s -w -H windowsgui" -o snow.exe .      # Windows
+```
 
 ## Usage
 
-Run `snow.exe`. A snowflake icon appears in the system tray, and the snow does not block clicks.
+Run the app. A snowflake icon appears in the system tray (menu bar on macOS), and the snow does not block clicks.
 
 | Tray menu item | What it does |
 |---|---|
@@ -89,10 +120,10 @@ Run `snow.exe`. A snowflake icon appears in the system tray, and the snow does n
 | **Pause** | Stop the snow and hide the overlay |
 | **Pause in games and presentations** | Auto-pause in fullscreen apps |
 | **Sound** | Turn sound effects on or off (off by default) |
-| **On all monitors** | Snow on every screen or only the primary one |
-| **Start with Windows** | Add to or remove from autostart (current user) |
+| **On all monitors** | Snow on every screen or only the primary one (Windows, Linux) |
+| **Start at login** | Add to or remove from autostart (current user) |
 | **Fireworks!** | Launch fireworks for 20 seconds |
-| **City for weather…** | Open the settings file in Notepad |
+| **City for weather…** | Open the settings file in a text editor |
 | **About** | Author info and a link to the Telegram channel |
 | **Exit** | Quit |
 
@@ -100,7 +131,13 @@ Run `snow.exe`. A snowflake icon appears in the system tray, and the snow does n
 
 ### Settings
 
-Settings live in `%APPDATA%\Snow\settings.json` and are picked up automatically after you save the file:
+Settings are stored in `settings.json` and picked up automatically after you save the file:
+
+- Windows: `%APPDATA%\Snow\settings.json`
+- macOS: `~/Library/Application Support/Snow/settings.json`
+- Linux: `~/.config/Snow/settings.json`
+
+
 
 ```json
 {
@@ -136,10 +173,14 @@ Physics and look are controlled by constants at the top of `main.go`:
 
 ## How it works
 
-- **Overlay.** A transparent, borderless, always-on-top [Ebitengine](https://ebitengine.org) window covers the screens. Mouse input passes through it, and it is hidden from the taskbar and Alt+Tab.
-- **Windows.** About 10 times a second, `EnumWindows` and `DwmGetWindowAttribute` return the real window frames in z-order. Each top edge becomes a ledge made of 4-px columns, and occlusion by higher windows is checked per column.
+- **Overlay.** A transparent, borderless, always-on-top [Ebitengine](https://ebitengine.org) window covers the screens. Mouse input passes through it, and it is hidden from the taskbar, Alt+Tab and the Dock.
+- **Windows.** About 10 times a second the app reads the real window frames in z-order. Each top edge becomes a ledge made of 4-px columns, and occlusion by higher windows is checked per column. The window list comes from:
+  - Windows: `EnumWindows` + `DwmGetWindowAttribute`
+  - macOS: `CGWindowListCopyWindowInfo`, which needs no Screen Recording permission because only window bounds are read
+  - Linux: EWMH `_NET_CLIENT_LIST_STACKING` over X11 via [xgb](https://github.com/jezek/xgb), pure Go
 - **Rendering.** Everything is drawn from one generated texture atlas in one or two batched draw calls per frame. The simulation runs at 30 ticks per second.
 - **Cursor.** It is a massive moving body. Collisions reflect the normal component of the relative velocity with a restitution coefficient and damp the tangential part with friction.
+- **macOS main thread.** The menu bar item is started inside Ebitengine's Cocoa loop (`systray.RunWithExternalLoop`), so both share the main thread.
 
 ### Project layout
 
@@ -148,23 +189,29 @@ Physics and look are controlled by constants at the top of `main.go`:
 | `main.go` | Constants, game loop, entry point |
 | `snow.go` | World and physics: drifts, flakes, wind, cursor, avalanches, snowmen, fireworks |
 | `render.go` | Texture atlas and batched rendering |
-| `win.go` | WinAPI: windows, monitors, cursor, idle and CPU, fullscreen detection |
+| `platform.go` | Shared types and the platform API description |
+| `platform_windows.go` | WinAPI, registry autostart |
+| `platform_darwin.go` | CoreGraphics and Cocoa (cgo), LaunchAgent autostart |
+| `platform_linux.go` | X11 via xgb, `/proc/stat`, XDG autostart |
 | `tray.go` | Tray icon and menu |
-| `settings.go` | JSON settings and autostart |
+| `settings.go` | JSON settings |
 | `weather.go` | Open-Meteo client |
 | `sound.go` | Procedural sound effects |
 
 ## Known limitations
 
-- Windows only. On Linux, try [xsnow](https://www.ratrabbit.nl/ratrabbit/xsnow/).
-- With mixed DPI scaling across monitors (for example 100% and 150%), drifts on the secondary screen may be slightly offset.
-- The frozen-cursor effect is drawn for the standard arrow at its default size.
-- If auto-pause triggers when it should not, turn off **Pause in games and presentations**.
+- **Wayland.** Native Wayland windows do not expose their positions, so snow only settles on XWayland windows and the bottom of the screen. Log in to an X11 session for the full effect.
+- **macOS multiple displays.** Each display has its own Space, so snow covers the primary display only.
+- **macOS menu bar.** Snow falls under the menu bar, not over it.
+- **Mixed DPI.** With different scaling across monitors (for example 100% and 150%) on Windows or Linux, drifts on the secondary screen may be slightly offset.
+- **Frozen cursor.** The effect is drawn for the standard arrow at its default size.
+- **Auto-pause.** If it triggers when it should not, turn off **Pause in games and presentations**.
 
 ## Credits
 
 - [Ebitengine](https://ebitengine.org): 2D engine and audio
 - [fyne.io/systray](https://github.com/fyne-io/systray): tray icon
+- [jezek/xgb](https://github.com/jezek/xgb): X11 protocol in pure Go
 - [Open-Meteo](https://open-meteo.com): weather data
 
 Made by **Mikhail Malyshev**. Follow [@tsingular](https://t.me/tsingular) on Telegram.

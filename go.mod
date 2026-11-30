@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	fyne.io/systray v1.12.2
 	github.com/hajimehoshi/ebiten/v2 v2.10.6
+	github.com/jezek/xgb v1.3.1
 	golang.org/x/sys v0.47.0
 )
 

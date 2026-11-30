@@ -1,8 +1,8 @@
-// Snow — снегопад поверх рабочего стола Windows.
+// Snow — снегопад поверх рабочего стола: Windows, macOS, Linux (X11).
 // Автор: Михаил Малышев, @tsingular
 //
 // Файлы: main.go — цикл и запуск; snow.go — физика и мир; render.go — отрисовка;
-// win.go — WinAPI; tray.go — меню; settings.go — настройки; weather.go — погода;
+// platform*.go — системное; tray.go — меню; settings.go — настройки; weather.go — погода;
 // sound.go — звуки.
 package main
 
@@ -93,7 +93,9 @@ func (g *game) Update() error {
 	}
 	s := cfg.Load()
 	now := time.Now()
-	g.tick++
+	if g.tick++; g.tick == 1 {
+		platformFirstUpdate()
+	}
 
 	if fwReq.Swap(false) {
 		g.fwUntil = now.Add(20 * time.Second)
@@ -104,7 +106,7 @@ func (g *game) Update() error {
 		g.busy = s.AutoPause && fullscreenBusy()
 		g.idle = idleSeconds()
 		g.load += (cpuLoad() - g.load) * 0.3
-		if g.placed && g.secs%2 == 0 && (s.AllMon != g.allMon || !sameRects(monitors(), g.mons)) {
+		if g.placed && g.secs%2 == 0 && ((s.AllMon && multiMonitor) != g.allMon || !sameRects(monitors(), g.mons)) {
 			g.place()
 		}
 		g.newYear(now)
@@ -152,9 +154,12 @@ func main() {
 	loadSettings()
 	m := ebiten.Monitor()
 	w, h := m.Size()
-	h-- // на 1px меньше экрана, чтобы Windows не считал окно полноэкранной игрой
+	scale := float32(m.DeviceScaleFactor()) // системные координаты → логические
+	if nativeLogical {
+		scale = 1
+	}
 
-	g := &game{w: float32(w), h: float32(h), scale: float32(m.DeviceScaleFactor()),
+	g := &game{w: float32(w), h: float32(h), scale: scale,
 		wins: map[uintptr]*ledge{}, shown: true, windDir: 1}
 	if rand.Intn(2) == 0 {
 		g.windDir = -1

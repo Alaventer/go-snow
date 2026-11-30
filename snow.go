@@ -146,11 +146,11 @@ func (g *game) drop(w *ledge) { // окно сдвинули/закрыли — 
 
 // Ставит наше окно на основной монитор или на все сразу.
 func (g *game) place() {
-	s := cfg.Load()
+	all := cfg.Load().AllMon && multiMonitor
 	g.mons = append(g.mons[:0], monitors()...)
 	var t rect
 	for i, m := range g.mons {
-		if s.AllMon {
+		if all {
 			if i == 0 {
 				t = m
 			} else {
@@ -162,8 +162,7 @@ func (g *game) place() {
 	}
 	ok := t.R > t.L && t.B > t.T
 	if ok {
-		t.B-- // см. main: окно на 1px меньше
-		g.allMon = s.AllMon
+		g.allMon = all
 		g.ox, g.oy = float32(t.L), float32(t.T)
 	}
 	for _, w := range g.wins {
@@ -171,16 +170,8 @@ func (g *game) place() {
 	}
 	g.wins = map[uintptr]*ledge{}
 	g.grounds = nil
-	h, hide := myHWND, !g.tbHidden
+	setupOverlay(t, !g.tbHidden, ok)
 	g.tbHidden = true
-	winDo(func() {
-		if hide {
-			hideFromTaskbar(h)
-		}
-		if ok {
-			placeWin(h, t)
-		}
-	})
 }
 
 func (g *game) setShown(on bool) {
@@ -188,8 +179,7 @@ func (g *game) setShown(on bool) {
 		return
 	}
 	g.shown = on
-	h := myHWND
-	winDo(func() { showWin(h, on) })
+	showOverlay(on)
 }
 
 // «Земля» — низ каждого монитора.
@@ -221,8 +211,8 @@ func (g *game) newGround(l, t, w float32) *ledge {
 }
 
 func (g *game) scan() {
-	enumWindows()
-	if myHWND != 0 && !g.placed {
+	scanned := enumWindows()
+	if !g.placed && overlayFound() {
 		g.placed = true
 		g.place()
 	}

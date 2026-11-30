@@ -26,12 +26,7 @@ var (
 	}
 )
 
-func runTray() {
-	go func() {
-		runtime.LockOSThread() // у трея свой поток с очередью сообщений
-		systray.Run(onTrayReady, func() {})
-	}()
-}
+func runTray() { platformTray(onTrayReady) }
 
 func onClick(it *systray.MenuItem, f func()) {
 	go func() {
@@ -43,7 +38,11 @@ func onClick(it *systray.MenuItem, f func()) {
 }
 
 func onTrayReady() {
-	systray.SetIcon(snowIcon())
+	icon := snowPNG()
+	if runtime.GOOS == "windows" {
+		icon = pngToICO(icon)
+	}
+	systray.SetIcon(icon)
 	systray.SetTooltip(tipDefault)
 
 	mi := systray.AddMenuItem("Интенсивность", "")
@@ -59,16 +58,18 @@ func onTrayReady() {
 	onClick(menu.auto, func() { updateSettings(func(s *Settings) { s.AutoPause = !s.AutoPause }) })
 	menu.sound = systray.AddMenuItemCheckbox("Звук", "", false)
 	onClick(menu.sound, func() { updateSettings(func(s *Settings) { s.Sound = !s.Sound }) })
-	menu.allMon = systray.AddMenuItemCheckbox("На всех мониторах", "", false)
-	onClick(menu.allMon, func() { updateSettings(func(s *Settings) { s.AllMon = !s.AllMon }) })
+	if multiMonitor {
+		menu.allMon = systray.AddMenuItemCheckbox("На всех мониторах", "", false)
+		onClick(menu.allMon, func() { updateSettings(func(s *Settings) { s.AllMon = !s.AllMon }) })
+	}
 	menu.autorun = systray.AddMenuItemCheckbox("Запускать вместе с Windows", "", false)
 	onClick(menu.autorun, func() { setAutostart(!autostartEnabled()) })
 
 	systray.AddSeparator()
 	onClick(systray.AddMenuItem("Салют!", "Новогодний фейерверк"), func() { fwReq.Store(true) })
-	onClick(systray.AddMenuItem("Город для погоды…", "Открыть настройки в Блокноте"), func() {
+	onClick(systray.AddMenuItem("Город для погоды…", "Открыть настройки в редакторе"), func() {
 		saveSettings(cfg.Load())
-		openInNotepad(cfgPath())
+		openInEditor(cfgPath())
 	})
 	systray.AddSeparator()
 	onClick(systray.AddMenuItem("Об авторе", "Михаил Малышев, @tsingular"), func() { go showAbout() })
@@ -85,6 +86,9 @@ func onTrayReady() {
 }
 
 func setCheck(it *systray.MenuItem, on bool) {
+	if it == nil {
+		return
+	}
 	if on {
 		it.Check()
 	} else {
@@ -107,8 +111,8 @@ func syncMenu() {
 	setCheck(menu.autorun, autostartEnabled())
 }
 
-// Рисует снежинку 32×32 и упаковывает её в .ico (PNG внутри ICO).
-func snowIcon() []byte {
+// Снежинка 32×32 в PNG.
+func snowPNG() []byte {
 	const n = 32
 	segs := flakeSegs(0, 15.5, 15.5, 13.5)
 	clamp := func(v float64) float64 { return math.Max(0, math.Min(1, v)) }
@@ -129,14 +133,18 @@ func snowIcon() []byte {
 			img.SetNRGBA(x, y, color.NRGBA{mix(215, 25), mix(240, 55), mix(255, 100), uint8(a * 255)})
 		}
 	}
-
 	var p bytes.Buffer
 	png.Encode(&p, img)
+	return p.Bytes()
+}
+
+// Windows хочет .ico: PNG внутри ICO.
+func pngToICO(p []byte) []byte {
 	var ico bytes.Buffer
-	binary.Write(&ico, binary.LittleEndian, []uint16{0, 1, 1})                 // ICONDIR
-	ico.Write([]byte{n, n, 0, 0})                                              // ширина, высота, палитра, резерв
-	binary.Write(&ico, binary.LittleEndian, []uint16{1, 32})                   // planes, bpp
-	binary.Write(&ico, binary.LittleEndian, []uint32{uint32(p.Len()), 6 + 16}) // размер, смещение
-	ico.Write(p.Bytes())
+	binary.Write(&ico, binary.LittleEndian, []uint16{0, 1, 1})                // ICONDIR
+	ico.Write([]byte{32, 32, 0, 0})                                           // ширина, высота, палитра, резерв
+	binary.Write(&ico, binary.LittleEndian, []uint16{1, 32})                  // planes, bpp
+	binary.Write(&ico, binary.LittleEndian, []uint32{uint32(len(p)), 6 + 16}) // размер, смещение
+	ico.Write(p)
 	return ico.Bytes()
 }
