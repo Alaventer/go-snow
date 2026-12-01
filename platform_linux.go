@@ -10,6 +10,7 @@ package main
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,9 +19,11 @@ import (
 	"strings"
 
 	"fyne.io/systray"
+	"github.com/godbus/dbus/v5"
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/randr"
 	"github.com/jezek/xgb/screensaver"
+	"github.com/jezek/xgb/shape"
 	"github.com/jezek/xgb/xproto"
 )
 
@@ -35,6 +38,7 @@ var (
 	atoms        = map[string]xproto.Atom{}
 	ourWin       xproto.Window
 	hasSS, hasRR bool
+	hasShape     bool
 	lastFg       uintptr
 	xFailed      bool
 )
@@ -55,6 +59,7 @@ func xconn() bool {
 	root = xproto.Setup(c).DefaultScreen(c).Root
 	hasSS = screensaver.Init(c) == nil
 	hasRR = randr.Init(c) == nil
+	hasShape = shape.Init(c) == nil
 	return true
 }
 
@@ -255,10 +260,35 @@ func addState(w xproto.Window, a, b string) {
 	xproto.SendEvent(xc, false, root, xproto.EventMaskSubstructureRedirect|xproto.EventMaskSubstructureNotify, string(ev.Bytes()))
 }
 
+// Наше окно и рамка, которую вокруг него создал оконный менеджер.
+func overlayAndFrame() []xproto.Window {
+	ws := []xproto.Window{ourWin}
+	if t, err := xproto.QueryTree(xc, ourWin).Reply(); err == nil && t.Parent != 0 && t.Parent != root {
+		ws = append(ws, t.Parent)
+	}
+	return ws
+}
+
+// Сквозные клики. Openbox до 3.7 не переносит пустую область ввода (ShapeInput)
+// с окна на свою рамку, и окно перехватывает мышь. Обнуляем её и у рамки.
+func setInputPassthrough(on bool) {
+	if !hasShape || ourWin == 0 {
+		return
+	}
+	for _, w := range overlayAndFrame() {
+		if on {
+			shape.Rectangles(xc, shape.SoSet, shape.SkInput, xproto.ClipOrderingUnsorted, w, 0, 0, nil)
+		} else {
+			shape.Mask(xc, shape.SoSet, shape.SkInput, w, 0, 0, xproto.PixmapNone)
+		}
+	}
+}
+
 func setupOverlay(r rect, first, ok bool) {
 	if !xconn() || ourWin == 0 {
 		return
 	}
+	setInputPassthrough(true)
 	if first {
 		addState(ourWin, "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER")
 		addState(ourWin, "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_STICKY")
@@ -273,6 +303,69 @@ func setupOverlay(r rect, first, ok bool) {
 // На паузе окно остаётся, просто ничего не рисуется: скрытие и показ
 // окна в X11 сбрасывают его состояние у оконного менеджера.
 func showOverlay(on bool) {}
+
+// Игровой режим: вернуть окну мышь и клавиатуру и сделать его активным.
+func focusOverlay(on bool) {
+	if !xconn() || ourWin == 0 {
+		return
+	}
+	setInputPassthrough(!on)
+	if on {
+		ev := xproto.ClientMessageEvent{Format: 32, Window: ourWin, Type: atom("_NET_ACTIVE_WINDOW"),
+			Data: xproto.ClientMessageDataUnionData32New([]uint32{2, 0, 0, 0, 0})} // 2 — запрос от «пейджера»
+		xproto.SendEvent(xc, false, root, xproto.EventMaskSubstructureRedirect|xproto.EventMaskSubstructureNotify, string(ev.Bytes()))
+	}
+}
+
+func mouseDown() bool {
+	if !xconn() {
+		return false
+	}
+	p, err := xproto.QueryPointer(xc, root).Reply()
+	return err == nil && p.Mask&xproto.KeyButMaskButton1 != 0
+}
+
+// Без композитного менеджера прозрачное окно становится чёрным экраном.
+func platformCheck() {
+	if !xconn() {
+		return
+	}
+	r, err := xproto.GetSelectionOwner(xc, atom(fmt.Sprintf("_NET_WM_CM_S%d", xc.DefaultScreen))).Reply()
+	if err == nil && r.Owner == 0 {
+		dialog("error", "Snow: не найден композитный менеджер.\n\n"+
+			"Без него прозрачное окно будет чёрным. Установите и запустите, например, picom:\n"+
+			"    picom --backend glx &\n"+
+			"и запустите Snow снова.")
+		os.Exit(1)
+	}
+}
+
+// Окно с сообщением: zenity, kdialog или просто вывод в консоль.
+func dialog(kind, text string) {
+	if exec.Command("zenity", "--"+kind, "--no-wrap", "--title=Snow", "--text="+text).Run() == nil {
+		return
+	}
+	kd := "--sorry"
+	if kind == "error" {
+		kd = "--error"
+	}
+	if exec.Command("kdialog", "--title", "Snow", kd, text).Run() == nil {
+		return
+	}
+	fmt.Fprintln(os.Stderr, text)
+}
+
+// Трей работает через StatusNotifierItem. В LXDE, Openbox и других старых панелях
+// его нет — нужен мост вроде snixembed.
+func traySupported() bool {
+	conn, err := dbus.SessionBus()
+	if err != nil {
+		return false
+	}
+	var has bool
+	err = conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&has)
+	return err == nil && has
+}
 
 // ---------- автозапуск ----------
 
@@ -321,6 +414,15 @@ func showAbout() {
 // ---------- трей (StatusNotifierItem через D-Bus) ----------
 
 func platformTray(onReady func()) {
+	go func() {
+		if !traySupported() {
+			dialog("warning", "Snow: панель не поддерживает значки StatusNotifierItem, поэтому меню в трее не появится.\n\n"+
+				"Варианты:\n"+
+				"  • установить мост snixembed и перезапустить Snow;\n"+
+				"  • менять настройки в "+cfgPath()+" (подхватываются сразу);\n"+
+				"  • выйти командой: pkill snow")
+		}
+	}()
 	go func() {
 		runtime.LockOSThread()
 		systray.Run(onReady, func() {})

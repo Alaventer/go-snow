@@ -3,7 +3,7 @@
 //
 // Файлы: main.go — цикл и запуск; snow.go — физика и мир; render.go — отрисовка;
 // platform*.go — системное; tray.go — меню; settings.go — настройки; weather.go — погода;
-// sound.go — звуки.
+// sound.go — звуки; worm.go — червяк; cat.go — кот.
 package main
 
 import (
@@ -84,6 +84,11 @@ type game struct {
 
 	cx, cy, vcx, vcy, px0, py0, curIdle, frost float32
 
+	wm                *worm // пасхалка: червяк
+	missiles          []missile
+	playing, prevDown bool
+	cat               *cat
+
 	b batch
 }
 
@@ -115,6 +120,7 @@ func (g *game) Update() error {
 	fw := now.Before(g.fwUntil)
 	g.paused = (s.Paused || g.busy) && !fw
 	if g.paused { // окно прячется, чтобы не нагружать видеокарту
+		g.setPlaying(false)
 		if !g.placed && g.tick%scanEach == 1 {
 			g.scan()
 		}
@@ -143,6 +149,8 @@ func (g *game) Update() error {
 	g.updateFlakes(s, x0, y0, x1, y1)
 	g.updateLedges()
 	g.updateSnowmen(x0, y0, x1, y1)
+	g.updateWorm()
+	g.updateCat()
 	g.updateFireworks(fw)
 	g.updateBits(x0, y0, x1, y1)
 	return nil
@@ -152,6 +160,7 @@ func (g *game) Layout(ow, oh int) (int, int) { return ow, oh }
 
 func main() {
 	loadSettings()
+	platformCheck()
 	m := ebiten.Monitor()
 	w, h := m.Size()
 	scale := float32(m.DeviceScaleFactor()) // системные координаты → логические
@@ -164,6 +173,7 @@ func main() {
 	if rand.Intn(2) == 0 {
 		g.windDir = -1
 	}
+	g.cat = newCat()
 	for i := range g.fl {
 		g.fl[i].layer = layerOf(i)
 		g.resetFlake(&g.fl[i], false)

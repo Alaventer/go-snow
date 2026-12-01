@@ -171,6 +171,20 @@ func (b *batch) circle(cx, cy, r float32, c rgba) {
 	}
 }
 
+// Сектор круга от угла a0 до a1 (π..2π — верхняя половина).
+func (b *batch) arc(cx, cy, r float32, a0, a1 float64, c rgba) {
+	const seg = 10
+	n := b.reserve(seg + 2)
+	b.v(cx, cy, solidUV, solidUV, c)
+	for k := 0; k <= seg; k++ {
+		a := a0 + (a1-a0)*float64(k)/seg
+		b.v(cx+r*float32(math.Cos(a)), cy+r*float32(math.Sin(a)), solidUV, solidUV, c)
+	}
+	for k := uint16(0); k < seg; k++ {
+		b.is = append(b.is, n, n+1+k, n+2+k)
+	}
+}
+
 // Повёрнутый спрайт из атласа с центром (cx,cy).
 func (b *batch) sprite(cx, cy, size, rot float32, idx int, c rgba) {
 	n := b.reserve(4)
@@ -213,6 +227,8 @@ func (g *game) Draw(s *ebiten.Image) {
 	g.drawFlakes(0) // дальний план — за сугробами
 	g.drawLedges()
 	g.drawSnowmen()
+	g.drawCat()
+	g.drawWorm()
 	g.drawFlakes(1)
 	for _, p := range g.bits {
 		if p.kind != kSpark {
@@ -233,7 +249,9 @@ func (g *game) Draw(s *ebiten.Image) {
 	for _, r := range g.rockets {
 		b.sprite(r.x, r.y, 6, 0, cellDot, rgba{1, 0.9, 0.6, 1})
 	}
+	g.drawMissileFlames()
 	b.flush()
+	g.drawWormText(s)
 }
 
 func (g *game) drawFlakes(layer uint8) {

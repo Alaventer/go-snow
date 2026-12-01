@@ -18,9 +18,10 @@ import (
 const tipDefault = "Snow — снегопад на рабочем столе"
 
 var (
-	quit  atomic.Bool
-	fwReq atomic.Bool // запрос салюта из меню
-	menu  struct {
+	quit    atomic.Bool
+	fwReq   atomic.Bool // запрос салюта из меню
+	wormReq atomic.Bool // запрос червяка из меню
+	menu    struct {
 		modes                               [4]*systray.MenuItem
 		pause, auto, sound, allMon, autorun *systray.MenuItem
 	}
@@ -67,6 +68,7 @@ func onTrayReady() {
 
 	systray.AddSeparator()
 	onClick(systray.AddMenuItem("Салют!", "Новогодний фейерверк"), func() { fwReq.Store(true) })
+	onClick(systray.AddMenuItem("Червяк", "Стрелки, Enter, Backspace, 1–3, пробел; Esc — выход"), func() { wormReq.Store(true) })
 	onClick(systray.AddMenuItem("Город для погоды…", "Открыть настройки в редакторе"), func() {
 		saveSettings(cfg.Load())
 		openInEditor(cfgPath())

@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"fyne.io/systray"
@@ -35,6 +36,9 @@ var (
 	pGetLongPtr        = user32.NewProc("GetWindowLongPtrW")
 	pSetLongPtr        = user32.NewProc("SetWindowLongPtrW")
 	pShowWindow        = user32.NewProc("ShowWindow")
+	pSetForeground     = user32.NewProc("SetForegroundWindow")
+	pGetAsyncKeyState  = user32.NewProc("GetAsyncKeyState")
+	pKeybdEvent        = user32.NewProc("keybd_event")
 	pSetWindowPos      = user32.NewProc("SetWindowPos")
 	pMessageBox        = user32.NewProc("MessageBoxW")
 	pGetForeground     = user32.NewProc("GetForegroundWindow")
@@ -244,6 +248,36 @@ func showOverlay(on bool) {
 	}
 	winDo(func() { pShowWindow.Call(h, cmd) })
 }
+
+// Игровой режим: окно может стать активным и получать клавиатуру.
+func focusOverlay(on bool) {
+	h := myHWND
+	winDo(func() {
+		time.Sleep(50 * time.Millisecond) // пусть Ebitengine сначала переключит сквозные клики
+		const noActivate = 0x08000000
+		idx := -20 // GWL_EXSTYLE
+		st, _, _ := pGetLongPtr.Call(h, uintptr(idx))
+		if on {
+			st &^= noActivate
+		} else {
+			st |= noActivate
+		}
+		pSetLongPtr.Call(h, uintptr(idx), st)
+		if on {
+			// нажатие Alt снимает запрет Windows на смену активного окна фоновым процессом
+			pKeybdEvent.Call(0x12, 0, 0, 0)
+			pKeybdEvent.Call(0x12, 0, 2, 0) // KEYEVENTF_KEYUP
+			pSetForeground.Call(h)
+		}
+	})
+}
+
+func mouseDown() bool {
+	r, _, _ := pGetAsyncKeyState.Call(0x01) // VK_LBUTTON
+	return r&0x8000 != 0
+}
+
+func platformCheck() {}
 
 // ---------- автозапуск ----------
 

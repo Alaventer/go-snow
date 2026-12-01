@@ -125,6 +125,17 @@ static void snowSetup(double x, double y, double w, double h, int first, int ok)
 	}
 }
 
+static void snowFocus(int on) {
+	NSWindow *win = snowOverlay();
+	if (!win || !on) return;
+	[NSApp activateIgnoringOtherApps:YES];
+	[win makeKeyAndOrderFront:nil];
+}
+
+static int snowMouseDown(void) {
+	return CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) ? 1 : 0;
+}
+
 static void snowShow(int on) {
 	NSWindow *win = snowOverlay();
 	if (!win) return;
@@ -261,6 +272,14 @@ func setupOverlay(r rect, first, ok bool) {
 func showOverlay(on bool) {
 	runOnMain(func() { C.snowShow(C.int(b2i(on))) })
 }
+
+func focusOverlay(on bool) {
+	runOnMain(func() { C.snowFocus(C.int(b2i(on))) })
+}
+
+func mouseDown() bool { return C.snowMouseDown() != 0 }
+
+func platformCheck() {}
 
 func b2i(b bool) int {
 	if b {

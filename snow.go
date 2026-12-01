@@ -48,9 +48,14 @@ type rocket struct {
 }
 
 type snowman struct {
-	w    *ledge
-	i    int
-	grow float32
+	w       *ledge
+	fx, tx  float32 // где стоит и куда перебегает
+	running bool
+	hop     float32 // фаза подскока при перебежке
+	grow    float32
+	age     float32 // сколько секунд стоит готовым
+	hp      int     // дробинок до развала; ракета и курсор разбивают сразу
+	dead    bool
 }
 
 // ---------- мелочи ----------
@@ -506,7 +511,7 @@ func (g *game) knock(x0, y0, x1, y1 float32) {
 			}
 		}
 	}
-	play(sndCrunch, float64(min(snow/12, 1))*0.6)
+	play(sndSweep, float64(min(snow/12, 1))*0.7)
 	if ice {
 		play(sndTinkle, 0.5)
 	}
@@ -641,9 +646,16 @@ func (g *game) erode() {
 
 // ---------- снеговики ----------
 
+func (m *snowman) col() int {
+	return min(max(int((m.fx-m.w.l)/col), 0), len(m.w.snow)-1)
+}
+
 func (m *snowman) parts() (x float32, ys, rs [3]float32) {
-	x = m.w.colX(m.i)
-	by := m.w.t - m.w.snow[m.i]*0.6
+	x = m.fx
+	by := m.w.t - m.w.snow[m.col()]*0.6
+	if m.running {
+		by -= float32(math.Abs(math.Sin(float64(m.hop)))) * 6
+	}
 	k := min(m.grow, 1)
 	rs = [3]float32{9 * k, 6.5 * k, 4.5 * k}
 	ys[0] = by - rs[0]
@@ -657,7 +669,25 @@ func (g *game) updateSnowmen(x0, y0, x1, y1 float32) {
 	n := 0
 	for _, m := range g.snowmen {
 		m.grow += 1.0 / (tps * 1.5)
+		if m.grow >= 1 {
+			m.age += 1.0 / tps
+		}
+		if m.running { // перебежка вприпрыжку
+			d := m.tx - m.fx
+			step := min(absf(d), 2)
+			if d < 0 {
+				step = -step
+			}
+			m.fx += step
+			m.hop += 0.35
+			if absf(m.tx-m.fx) < 0.5 || !m.w.vis[m.col()] {
+				m.running, m.hop = false, 0
+			}
+		}
 		hit := m.w.dead
+		if m.dead {
+			continue
+		}
 		if !hit && fast {
 			x, ys, rs := m.parts()
 			for k := 0; k < 3; k++ {
@@ -705,14 +735,43 @@ func (g *game) buildSnowman() {
 				for i := c - 5; i <= c+5; i++ {
 					w.snow[i] *= 0.5
 				}
-				g.snowmen = append(g.snowmen, &snowman{w: w, i: c})
+				g.snowmen = append(g.snowmen, &snowman{w: w, fx: w.colX(c), hp: 5})
 				return
 			}
 		}
 	}
 }
 
+// Промах — снеговик перебегает на другое место той же кромки.
+func (g *game) snowmanFlee(m *snowman) {
+	if m.running || m.dead {
+		return
+	}
+	w := m.w
+	for try := 0; try < 10; try++ {
+		d := 110 + rand.Float32()*190
+		if rand.Intn(2) == 0 {
+			d = -d
+		}
+		tx := m.fx + d
+		j := int((tx - w.l) / col)
+		if j < 3 || j >= len(w.vis)-3 {
+			continue
+		}
+		free := true
+		for i := min(j, m.col()); i <= max(j, m.col()); i++ {
+			free = free && w.vis[i]
+		}
+		if free {
+			m.tx, m.running = tx, true
+			play(sndCrunch, 0.3)
+			return
+		}
+	}
+}
+
 func (g *game) breakSnowman(m *snowman) {
+	m.dead = true
 	x, ys, rs := m.parts()
 	for k := 0; k < 3; k++ {
 		for j := 0; j < int(rs[k]*2)+2; j++ {
